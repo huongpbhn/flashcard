@@ -1,4 +1,6 @@
-.DS_Store
-Thumbs.db
-*.log
+.env
+*.db
+local.db
+__pycache__/
+.vercel/
 node_modules/

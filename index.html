@@ -15,7 +15,7 @@ h1{font-size:20px;margin:6px 0 2px}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:14px}
 .row{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end}
 label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--ink2)}
-select,input[type=text],button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:9px;padding:7px 10px;min-height:38px}
+select,input[type=text],input[type=password],button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:9px;padding:7px 10px;min-height:38px}
 select{max-width:100%}
 button{cursor:pointer}
 button:hover{border-color:var(--brand)}
@@ -102,6 +102,21 @@ details summary{cursor:pointer;font-size:14px}
       <button id="impSave" class="primary">Lưu danh sách</button>
       <button id="impCancel">Hủy</button>
     </div>
+  </div>
+
+  <div class="panel" id="syncPanel">
+    <div class="row" style="align-items:center">
+      <strong style="font-size:14px">Đồng bộ database (Neon)</strong>
+      <span id="syncStatus" class="note" style="margin:0;flex:1;min-width:160px">Đang kiểm tra...</span>
+      <button id="btnSync" class="hide">⟳ Đồng bộ ngay</button>
+    </div>
+    <div id="syncLogin" class="row hide" style="margin-top:8px">
+      <label style="flex:1;min-width:180px">Mật khẩu đồng bộ
+        <input type="password" id="syncPw" autocomplete="current-password">
+      </label>
+      <button id="btnSyncLogin" class="primary">Kết nối</button>
+    </div>
+    <div id="syncOut" class="mini hide"><button id="btnSyncOut">Ngắt đồng bộ trên thiết bị này</button></div>
   </div>
 
   <details class="panel" id="helpCsv">
@@ -444,7 +459,9 @@ function renderStarTable(){
   $('starTable').innerHTML = items.length ? items.map(c=>`<tr><td><b>${esc(c.w)}</b></td><td>${esc(c.vi)}</td></tr>`).join('') : '<tr><td>Chưa có từ nào gắn sao.</td></tr>';
 }
 function renderHistory(){
-  const rows = [...days].sort((a,b)=>b.date.localeCompare(a.date)||a.listId.localeCompare(b.listId)).slice(0,60);
+  const agg = new Map();
+  days.forEach(d=>{ const k=d.date+'|'+d.listId; const r=agg.get(k)||{date:d.date,listId:d.listId,known:0,star:0}; r.known+=d.known||0; r.star+=d.star||0; agg.set(k,r); });
+  const rows = [...agg.values()].filter(r=>r.known||r.star).sort((a,b)=>b.date.localeCompare(a.date)||a.listId.localeCompare(b.listId)).slice(0,60);
   $('histTable').innerHTML = '<tr><th>Ngày</th><th>Danh sách</th><th class="n">Đã thuộc</th><th class="n">Chưa thuộc</th></tr>' +
     (rows.length ? rows.map(r=>`<tr><td>${esc(r.date)}</td><td>${esc(getList(r.listId).name)}</td><td class="n">${r.known}</td><td class="n">${r.star}</td></tr>`).join('') : '<tr><td colspan="4">Chưa có kết quả học.</td></tr>');
 }
@@ -463,14 +480,15 @@ function mark(state){
   prog.set(c.w, rec);
   const ops = [['progress', {...rec}]];
   if(now){
-    const id = today()+'::'+cur.id;
+    const id = today()+'::'+cur.id+'::'+DEV;
     let d = days.find(x=>x.id===id);
-    if(!d){ d = {id, date:today(), listId:cur.id, known:0, star:0}; days.push(d); }
+    if(!d){ d = {id, date:today(), listId:cur.id, dev:DEV, known:0, star:0}; days.push(d); }
     if(now==='known') d.known++; else d.star++;
+    d.u = Date.now();
     ops.push(['days', {...d}]);
     renderHistory();
   }
-  persist(()=>dbPutMulti(ops));
+  persist(()=>dbPutMulti(ops)); scheduleSync();
   if(!matches(order[pos])){                 // thẻ không còn khớp bộ lọc (ví dụ bỏ sao khi đang lọc ★): bỏ khỏi hàng đợi
     order.splice(pos,1); if(pos>=order.length) pos=0; flipped=false;
   }else if(now && $('optAuto').checked && order.length>1){
@@ -529,8 +547,8 @@ $('impCancel').onclick = ()=>{ pending=null; $('importPanel').classList.add('hid
 $('impSave').onclick = async ()=>{
   if(!pending || !pending.cards.length) return;
   const name = $('impName').value.trim() || 'Danh sách mới';
-  const l = {id:'l'+Date.now().toString(36)+Math.random().toString(36).slice(2,5), name, cards:pending.cards, created:Date.now()};
-  lists.push(l); await dbPut('lists', l);
+  const l = {id:'l'+Date.now().toString(36)+Math.random().toString(36).slice(2,5), name, cards:pending.cards, created:Date.now(), u:Date.now()};
+  lists.push(l); await dbPut('lists', l); scheduleSync();
   pending=null; $('importPanel').classList.add('hide');
   await selectList(l.id);
 };
@@ -542,7 +560,7 @@ $('btnSample').onclick = ()=>download('mau_danh_sach_tu.csv', toCSV([
 $('btnRename').onclick = async ()=>{
   if(cur.builtin) return;
   const n = prompt('Tên mới cho danh sách:', cur.name); if(!n || !n.trim()) return;
-  cur.name = n.trim().slice(0,80); await dbPut('lists', cur); renderListSelect(); renderHistory();
+  cur.name = n.trim().slice(0,80); cur.u = Date.now(); await dbPut('lists', cur); scheduleSync(); renderListSelect(); renderHistory();
 };
 $('btnDelete').onclick = async ()=>{
   if(cur.builtin) return;
@@ -552,13 +570,15 @@ $('btnDelete').onclick = async ()=>{
   lists = lists.filter(l=>l.id!==id);
   for(const d of days.filter(x=>x.listId===id)) await dbDelete('days', d.id);
   days = days.filter(x=>x.listId!==id);
-  await selectList(BUILTIN_ID);
+  await addTomb(id);
+  await selectList(BUILTIN_ID); scheduleSync();
 };
 $('btnResetProg').onclick = async ()=>{
   if(!confirm(`Xóa kết quả học của danh sách “${cur.name}”?`)) return;
-  await dbDeleteProgressOfList(cur.id); prog = new Map();
-  for(const d of days.filter(x=>x.listId===cur.id)) await dbDelete('days', d.id);
-  days = days.filter(x=>x.listId!==cur.id);
+  const nowT = Date.now(), ops = [];
+  prog.forEach(r=>{ r.state=''; r.reviews=0; r.lastAt=nowT; ops.push(['progress',{...r}]); });
+  days.filter(x=>x.listId===cur.id).forEach(d=>{ d.known=0; d.star=0; d.u=nowT; ops.push(['days',{...d}]); });
+  await dbPutMulti(ops); scheduleSync();
   renderHistory(); rebuild();
 };
 
@@ -575,11 +595,11 @@ $('restoreFile').addEventListener('change', e=>{
     try{
       const d = JSON.parse(r.result);
       if(d.app!=='flashcard' || !Array.isArray(d.lists) || !Array.isArray(d.progress)) throw new Error('format');
-      for(const l of d.lists){ if(l && l.id && l.name && Array.isArray(l.cards)) await dbPut('lists', l); }
+      for(const l of d.lists){ if(l && l.id && l.name && Array.isArray(l.cards)){ l.u = Date.now(); await dbPut('lists', l); } }
       for(const p of d.progress){ if(p && p.key && p.listId && p.w) await dbPut('progress', p); }
-      for(const x of (d.days||[])){ if(x && x.id && x.date) await dbPut('days', x); }
+      for(const x of (d.days||[])){ if(x && x.id && x.date){ x.u = Date.now(); await dbPut('days', x); } }
       lists = (await dbAll('lists')); days = await dbAll('days');
-      await selectList(cur.id);
+      await selectList(cur.id); scheduleSync();
       alert('Đã nạp file sao lưu.');
     }catch(err){ alert('File sao lưu không đúng định dạng.'); }
   };
@@ -615,6 +635,125 @@ document.addEventListener('keydown', e=>{
   else if(e.key==='p'||e.key==='P') speak();
 });
 
+/* ================= Đồng bộ với Neon qua máy chủ (/api/sync) ================= */
+let DEV = 'dev', API = false, pw = '', syncTimer = null, syncing = false, syncAgain = false;
+async function dbGet(store, key){
+  if(!dbOK) return mem[store].get(key);
+  try{ return await req(store,'readonly', s=>s.get(key)); }catch(e){ return undefined; }
+}
+const metaGet = async (k, d) => { const r = await dbGet('meta', k); return (r && r.v !== undefined) ? r.v : d; };
+const metaSet = (k, v) => dbPut('meta', {k, v});
+async function addTomb(id){ const t = await metaGet('tomb', []); t.push({id, u:Date.now()}); await metaSet('tomb', t); }
+
+function setSync(status, msg){
+  $('syncStatus').textContent = msg;
+  $('syncStatus').classList.toggle('warn', status==='error');
+  $('btnSync').classList.toggle('hide', !(API && pw && ['ok','error','offline'].includes(status)));
+  $('syncLogin').classList.toggle('hide', status!=='login');
+  $('syncOut').classList.toggle('hide', !(API && pw));
+}
+async function initSync(){
+  if(!location.protocol.startsWith('http')){ setSync('off','Mở trang qua địa chỉ web (Vercel) để đồng bộ. Hiện chỉ lưu trên trình duyệt này.'); return; }
+  let h;
+  try{
+    const r = await fetch('/api/health', {cache:'no-store'});
+    if(!r.ok) throw new Error('http');
+    h = await r.json(); if(!h || h.ok!==true) throw new Error('bad');
+  }catch(e){ setSync('off','Chưa có máy chủ đồng bộ: dữ liệu chỉ lưu trên trình duyệt này.'); return; }
+  API = true;
+  if(!h.db){ setSync('error','Máy chủ chưa kết nối được database: '+(h.error||'kiểm tra biến DATABASE_URL.')); return; }
+  if(!h.auth_configured){ setSync('error','Máy chủ chưa đặt biến APP_PASSWORD nên chưa bật đồng bộ.'); return; }
+  pw = await metaGet('pw', '');
+  if(!pw){ setSync('login','Nhập mật khẩu để đồng bộ với database Neon.'); return; }
+  await syncNow();
+}
+function scheduleSync(){
+  if(!API || !pw) return;
+  clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, 2500);
+}
+async function applyRemote(res){
+  let changed = false;
+  const localLists = new Map((await dbAll('lists')).map(l=>[l.id,l]));
+  for(const l of res.lists){
+    const loc = localLists.get(l.id);
+    if(l.deleted){
+      if(loc && (loc.u||0) < l.u){
+        await dbDeleteProgressOfList(l.id); await dbDelete('lists', l.id);
+        for(const d of (await dbAll('days')).filter(x=>x.listId===l.id)) await dbDelete('days', d.id);
+        changed = true;
+      }
+      continue;
+    }
+    if(!loc || (loc.u||0) < l.u){ await dbPut('lists', {id:l.id, name:l.name, cards:l.cards, created:l.created, u:l.u}); changed = true; }
+  }
+  const ops = [];
+  if(res.progress.length){
+    const have = new Map((await dbAll('progress')).map(p=>[p.key,p]));
+    for(const p of res.progress){
+      const key = p.list_id+'::'+p.w, loc = have.get(key);
+      if(!loc || (loc.lastAt||0) < p.last_at){ ops.push(['progress',{key, listId:p.list_id, w:p.w, state:p.state, reviews:p.reviews, lastAt:p.last_at}]); changed = true; }
+    }
+  }
+  if(res.days.length){
+    const have = new Map((await dbAll('days')).map(d=>[d.id,d]));
+    for(const x of res.days){
+      const loc = have.get(x.id);
+      if(!loc || (loc.u||0) < x.u){ ops.push(['days',{id:x.id, date:x.date, listId:x.list_id, dev:(x.id.split('::')[2]||'old'), known:x.known, star:x.star, u:x.u}]); changed = true; }
+    }
+  }
+  for(let i=0;i<ops.length;i+=1500) await dbPutMulti(ops.slice(i,i+1500));
+  return changed;
+}
+async function refreshAfterSync(){
+  lists = await dbAll('lists'); lists.sort((a,b)=>(a.created||0)-(b.created||0));
+  days = await dbAll('days');
+  if(cur.id!==BUILTIN_ID && !lists.some(l=>l.id===cur.id)){ await selectList(BUILTIN_ID); return; }
+  const keep = order.length ? cur.cards[order[pos]].w : null;
+  cur = getList(cur.id); renderListSelect(); await loadProgress(); rebuild(keep); renderHistory();
+}
+async function syncNow(){
+  if(!API || !pw) return;
+  if(syncing){ syncAgain = true; return; }
+  syncing = true; clearTimeout(syncTimer);
+  $('syncStatus').textContent = 'Đang đồng bộ...';
+  try{
+    const lastPush = await metaGet('lastPush', 0), lastPull = await metaGet('lastPull', 0), tomb = await metaGet('tomb', []);
+    const startedAt = Date.now();
+    const body = {
+      since: Math.max(0, lastPull-10000),
+      lists: (await dbAll('lists')).filter(l=>(l.u||0)>lastPush).map(l=>({id:l.id, name:l.name, cards:l.cards, created:l.created||0, u:l.u})),
+      tombs: tomb,
+      progress: (await dbAll('progress')).filter(p=>(p.lastAt||0)>lastPush).map(p=>({list_id:p.listId, w:p.w, state:p.state, reviews:p.reviews||0, last_at:p.lastAt})),
+      days: (await dbAll('days')).filter(d=>(d.u||0)>lastPush).map(d=>({id:d.id, date:d.date, list_id:d.listId, known:d.known||0, star:d.star||0, u:d.u}))
+    };
+    const r = await fetch('/api/sync', {method:'POST', headers:{'Content-Type':'application/json','X-App-Password':pw}, body:JSON.stringify(body)});
+    if(r.status===401){ pw=''; await metaSet('pw',''); setSync('login','Sai mật khẩu, nhập lại.'); return; }
+    const res = await r.json().catch(()=>null);
+    if(!r.ok || !res || !res.ok) throw new Error((res && res.message) || ('HTTP '+r.status));
+    const changed = await applyRemote(res);
+    await metaSet('lastPush', startedAt-1); await metaSet('lastPull', res.now);
+    const now2 = await metaGet('tomb', []);
+    await metaSet('tomb', now2.filter(t=>!tomb.some(x=>x.id===t.id && x.u===t.u)));
+    setSync('ok','Đã đồng bộ lúc '+new Date().toLocaleTimeString('vi-VN'));
+    if(changed) await refreshAfterSync();
+  }catch(e){
+    setSync(navigator.onLine?'error':'offline', navigator.onLine ? ('Lỗi đồng bộ: '+(e&&e.message||e)) : 'Đang offline, sẽ tự đồng bộ khi có mạng.');
+  }finally{
+    syncing = false;
+    if(syncAgain){ syncAgain = false; scheduleSync(); }
+  }
+}
+$('btnSync').onclick = ()=>syncNow();
+$('btnSyncLogin').onclick = async ()=>{
+  const v = $('syncPw').value; if(!v) return;
+  pw = v; await metaSet('pw', v); $('syncPw').value=''; await syncNow();
+};
+$('syncPw').addEventListener('keydown', e=>{ if(e.key==='Enter') $('btnSyncLogin').click(); });
+$('btnSyncOut').onclick = async ()=>{ pw=''; await metaSet('pw',''); setSync('login','Đã ngắt đồng bộ trên thiết bị này. Dữ liệu vẫn còn trong trình duyệt.'); };
+window.addEventListener('online', ()=>syncNow());
+document.addEventListener('visibilitychange', ()=>{ if(!document.hidden) syncNow(); });
+setInterval(()=>{ if(!document.hidden) syncNow(); }, 90000);
+
 /* ================= Khởi động ================= */
 async function migrateOldStars(){
   // bản trước lưu sao trong localStorage: chuyển sang database một lần
@@ -636,10 +775,16 @@ async function migrateOldStars(){
   lists = await dbAll('lists'); lists.sort((a,b)=>(a.created||0)-(b.created||0));
   days = await dbAll('days');
   const meta = Object.fromEntries((await dbAll('meta')).map(m=>[m.k,m]));
+  DEV = (meta.dev && meta.dev.v) || ('d'+Math.random().toString(36).slice(2,8));
+  if(!meta.dev) await metaSet('dev', DEV);
+  // bản ghi từ phiên bản trước chưa có mốc thời gian sửa (u): gán để đồng bộ được
+  for(const l of lists) if(!l.u){ l.u = l.created || Date.now(); await dbPut('lists', l); }
+  for(const d of days) if(!d.u){ d.u = Date.now(); if(!d.dev) d.dev='old'; await dbPut('days', d); }
   if(meta.front) $('fFront').value = meta.front.v;
   if(meta.auto) $('optAuto').checked = !!meta.auto.v;
   const last = meta.last && allLists().some(l=>l.id===meta.last.listId) ? meta.last.listId : BUILTIN_ID;
   await selectList(last, false);
+  await initSync();
 })();
 </script>
 </body>

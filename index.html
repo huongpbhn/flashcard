@@ -47,13 +47,30 @@ button.danger{color:var(--bad)}
 .badge.k{color:var(--ok);border-color:var(--ok)}
 .badge.s{color:var(--star);border-color:var(--star)}
 .spk{margin-top:12px;border-radius:999px;font-size:14px}
-.nav{display:grid;grid-template-columns:1fr 1.5fr 1.5fr 1fr;gap:8px}
-.nav button{min-height:48px;font-weight:600}
+.marks{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:8px}
+.marks button{min-height:56px;font-weight:700;font-size:1.05em}
+.marks .btn-star{border-radius:12px 0 0 12px}.marks .btn-known{border-radius:0 12px 12px 0}
+.nav{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.nav button{min-height:44px;font-weight:600}
 .btn-star.on{background:var(--star);color:#1f2430;border-color:var(--star)}
 .btn-known.on{background:var(--ok);color:#fff;border-color:var(--ok)}
 .mini{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
 .mini button{font-size:13px;min-height:34px}
 .mini label{flex-direction:row;align-items:center;gap:6px;font-size:13px}
+.statsrow{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin:0 0 8px}
+.statsrow .stats{margin:0}
+.zoombtn{font-size:13px;min-height:32px;padding:4px 10px;white-space:nowrap;flex:none}
+body.zoom{overflow:hidden}
+body.zoom .wrap{max-width:none;height:100vh;height:100dvh;display:flex;flex-direction:column;padding:10px 12px}
+body.zoom .wrap>*:not(.zk){display:none!important}
+body.zoom .scene{flex:1;min-height:0;margin-bottom:10px;display:flex;flex-direction:column}
+body.zoom .scene .card{flex:1;min-height:0;height:100%}
+body.zoom .word{font-size:clamp(44px,9vw,84px)}
+body.zoom .vi{font-size:clamp(30px,6vw,56px)}
+body.zoom .en{font-size:clamp(16px,2.4vw,24px);max-width:900px}
+body.zoom .ex{font-size:clamp(14px,2vw,20px);max-width:900px}
+body.zoom .marks,body.zoom .nav{flex:none}
+body.zoom .marks button{min-height:64px}
 .empty{text-align:center;color:var(--ink2);padding:60px 10px}
 .keys{color:var(--ink2);font-size:12px;margin-top:12px}
 kbd{background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:11px}
@@ -157,21 +174,24 @@ details summary{cursor:pointer;font-size:14px}
     </div>
   </div>
 
-  <div class="stats" id="stats"></div>
-  <div class="bar" id="mainBar" title="Tiến độ cả danh sách"><i class="k" id="barK"></i><i class="s" id="barS"></i></div>
-  <div class="pos-bar" aria-hidden="true"><i id="prog"></i></div>
+  <div class="statsrow zk"><div class="stats" id="stats"></div><button id="btnZoom" class="zoombtn" title="Phóng to khu vực thẻ (Esc để thu nhỏ)" aria-pressed="false">⤢ Phóng to</button></div>
+  <div class="bar zk" id="mainBar" title="Tiến độ cả danh sách"><i class="k" id="barK"></i><i class="s" id="barS"></i></div>
+  <div class="pos-bar zk" aria-hidden="true"><i id="prog"></i></div>
 
-  <div class="scene" id="scene"></div>
+  <div class="scene zk" id="scene"></div>
 
-  <div class="nav">
-    <button id="prev" aria-label="Thẻ trước">← Trước</button>
+  <div class="marks zk">
     <button id="btnStar" class="btn-star" aria-pressed="false">☆ Chưa thuộc</button>
     <button id="btnKnown" class="btn-known" aria-pressed="false">✓ Đã thuộc</button>
+  </div>
+  <div class="nav zk">
+    <button id="prev" aria-label="Thẻ trước">← Trước</button>
     <button id="next" aria-label="Thẻ sau">Sau →</button>
   </div>
 
   <div class="mini">
     <label><input type="checkbox" id="optAuto" checked> Tự chuyển thẻ sau khi đánh dấu</label>
+    <label><input type="checkbox" id="optNext" checked> Bấm "Sau" = đánh dấu đã thuộc (thẻ chưa đánh dấu)</label>
     <button id="shuffle">🔀 Xáo trộn</button>
     <button id="reset">↺ Về thẻ đầu</button>
   </div>
@@ -496,6 +516,17 @@ function mark(state){
   }
   render();
 }
+function nextCard(){
+  if(!order.length) return;
+  if($('optNext').checked && !stateOf(cur.cards[order[pos]].w)){
+    const w = cur.cards[order[pos]].w;
+    mark('known');
+    // nếu mark chưa tự chuyển thẻ (tắt "tự chuyển") thì chuyển ở đây
+    if(order.length && cur.cards[order[pos]].w===w) go(1);
+    return;
+  }
+  go(1);
+}
 function go(d){
   if(!order.length) return;
   pos = (pos+d+order.length)%order.length; flipped=false; render();
@@ -613,12 +644,13 @@ $('scene').addEventListener('click', e=>{
   if(e.target.closest('#card')){ flipped=!flipped; $('card').classList.toggle('flip', flipped); }
 });
 $('prev').onclick = ()=>go(-1);
-$('next').onclick = ()=>go(1);
+$('next').onclick = ()=>nextCard();
 $('btnStar').onclick = ()=>mark('star');
 $('btnKnown').onclick = ()=>mark('known');
 $('fList').addEventListener('change', e=>selectList(e.target.value));
 ['fSet','fMode','fSrc','fPos'].forEach(id=>$(id).addEventListener('change',()=>rebuild()));
 $('fFront').addEventListener('change', async ()=>{ flipped=false; render(); await dbPut('meta',{k:'front',v:$('fFront').value}); });
+$('optNext').addEventListener('change', async ()=>{ await dbPut('meta',{k:'nextKnown',v:$('optNext').checked}); });
 $('optAuto').addEventListener('change', async ()=>{ await dbPut('meta',{k:'auto',v:$('optAuto').checked}); });
 $('fQ').addEventListener('input',()=>rebuild());
 $('shuffle').onclick = ()=>{ shuffled=!shuffled; $('shuffle').textContent = shuffled?'🔀 Đang xáo (bấm để tắt)':'🔀 Xáo trộn'; rebuild(); };
@@ -627,13 +659,23 @@ $('starDetails').addEventListener('toggle', renderStarTable);
 document.addEventListener('keydown', e=>{
   const t = e.target.tagName;
   if(t==='INPUT' || t==='SELECT' || t==='TEXTAREA') return;
-  if(e.key==='ArrowRight') go(1);
+  if(e.key==='ArrowRight') nextCard();
   else if(e.key==='ArrowLeft') go(-1);
   else if(e.key===' '){ e.preventDefault(); if($('card')){ flipped=!flipped; $('card').classList.toggle('flip',flipped); } }
   else if(e.key==='s'||e.key==='S') mark('star');
   else if(e.key==='k'||e.key==='K') mark('known');
   else if(e.key==='p'||e.key==='P') speak();
 });
+
+/* ===== Phóng to khu vực thẻ ===== */
+function setZoom(on){
+  document.body.classList.toggle('zoom', on);
+  $('btnZoom').textContent = on ? '⤡ Thu nhỏ' : '⤢ Phóng to';
+  $('btnZoom').setAttribute('aria-pressed', on);
+  if(!on) window.scrollTo(0,0);
+}
+$('btnZoom').onclick = ()=>setZoom(!document.body.classList.contains('zoom'));
+document.addEventListener('keydown', e=>{ if(e.key==='Escape' && document.body.classList.contains('zoom')) setZoom(false); });
 
 /* ================= Đồng bộ với Neon qua máy chủ (/api/sync) ================= */
 let DEV = 'dev', API = false, pw = '', syncTimer = null, syncing = false, syncAgain = false;
@@ -782,6 +824,7 @@ async function migrateOldStars(){
   for(const d of days) if(!d.u){ d.u = Date.now(); if(!d.dev) d.dev='old'; await dbPut('days', d); }
   if(meta.front) $('fFront').value = meta.front.v;
   if(meta.auto) $('optAuto').checked = !!meta.auto.v;
+  if(meta.nextKnown) $('optNext').checked = !!meta.nextKnown.v;
   const last = meta.last && allLists().some(l=>l.id===meta.last.listId) ? meta.last.listId : BUILTIN_ID;
   await selectList(last, false);
   await initSync();

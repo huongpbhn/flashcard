@@ -191,7 +191,6 @@ details summary{cursor:pointer;font-size:14px}
 
   <div class="mini">
     <label><input type="checkbox" id="optAuto" checked> Tự chuyển thẻ sau khi đánh dấu</label>
-    <label><input type="checkbox" id="optNext" checked> Bấm "Sau" = đánh dấu đã thuộc (thẻ chưa đánh dấu)</label>
     <button id="shuffle">🔀 Xáo trộn</button>
     <button id="reset">↺ Về thẻ đầu</button>
   </div>
@@ -516,17 +515,6 @@ function mark(state){
   }
   render();
 }
-function nextCard(){
-  if(!order.length) return;
-  if($('optNext').checked && !stateOf(cur.cards[order[pos]].w)){
-    const w = cur.cards[order[pos]].w;
-    mark('known');
-    // nếu mark chưa tự chuyển thẻ (tắt "tự chuyển") thì chuyển ở đây
-    if(order.length && cur.cards[order[pos]].w===w) go(1);
-    return;
-  }
-  go(1);
-}
 function go(d){
   if(!order.length) return;
   pos = (pos+d+order.length)%order.length; flipped=false; render();
@@ -644,13 +632,12 @@ $('scene').addEventListener('click', e=>{
   if(e.target.closest('#card')){ flipped=!flipped; $('card').classList.toggle('flip', flipped); }
 });
 $('prev').onclick = ()=>go(-1);
-$('next').onclick = ()=>nextCard();
+$('next').onclick = ()=>go(1);
 $('btnStar').onclick = ()=>mark('star');
 $('btnKnown').onclick = ()=>mark('known');
 $('fList').addEventListener('change', e=>selectList(e.target.value));
 ['fSet','fMode','fSrc','fPos'].forEach(id=>$(id).addEventListener('change',()=>rebuild()));
 $('fFront').addEventListener('change', async ()=>{ flipped=false; render(); await dbPut('meta',{k:'front',v:$('fFront').value}); });
-$('optNext').addEventListener('change', async ()=>{ await dbPut('meta',{k:'nextKnown',v:$('optNext').checked}); });
 $('optAuto').addEventListener('change', async ()=>{ await dbPut('meta',{k:'auto',v:$('optAuto').checked}); });
 $('fQ').addEventListener('input',()=>rebuild());
 $('shuffle').onclick = ()=>{ shuffled=!shuffled; $('shuffle').textContent = shuffled?'🔀 Đang xáo (bấm để tắt)':'🔀 Xáo trộn'; rebuild(); };
@@ -659,7 +646,7 @@ $('starDetails').addEventListener('toggle', renderStarTable);
 document.addEventListener('keydown', e=>{
   const t = e.target.tagName;
   if(t==='INPUT' || t==='SELECT' || t==='TEXTAREA') return;
-  if(e.key==='ArrowRight') nextCard();
+  if(e.key==='ArrowRight') go(1);
   else if(e.key==='ArrowLeft') go(-1);
   else if(e.key===' '){ e.preventDefault(); if($('card')){ flipped=!flipped; $('card').classList.toggle('flip',flipped); } }
   else if(e.key==='s'||e.key==='S') mark('star');
@@ -824,7 +811,6 @@ async function migrateOldStars(){
   for(const d of days) if(!d.u){ d.u = Date.now(); if(!d.dev) d.dev='old'; await dbPut('days', d); }
   if(meta.front) $('fFront').value = meta.front.v;
   if(meta.auto) $('optAuto').checked = !!meta.auto.v;
-  if(meta.nextKnown) $('optNext').checked = !!meta.nextKnown.v;
   const last = meta.last && allLists().some(l=>l.id===meta.last.listId) ? meta.last.listId : BUILTIN_ID;
   await selectList(last, false);
   await initSync();

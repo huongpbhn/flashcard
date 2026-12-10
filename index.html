@@ -71,6 +71,13 @@ body.zoom .en{font-size:clamp(16px,2.4vw,24px);max-width:900px}
 body.zoom .ex{font-size:clamp(14px,2vw,20px);max-width:900px}
 body.zoom .marks,body.zoom .nav{flex:none}
 body.zoom .marks button{min-height:64px}
+.swipehint{display:none;text-align:center;font-size:12px;color:var(--ink2);margin:0 0 6px;flex:none}
+body.zoom .swipehint{display:block}
+body.zoom .scene,body.zoom .scene *{touch-action:none}
+body.zoom .scene{user-select:none;-webkit-user-select:none}
+.scene.drag{transition:none}.scene.snap{transition:transform .22s ease}
+#swipeTag{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);padding:10px 22px;border-radius:999px;font-size:22px;font-weight:700;color:#fff;opacity:0;pointer-events:none;transition:opacity .1s;z-index:50}
+#swipeTag.k{background:var(--ok)}#swipeTag.s{background:var(--star);color:#1f2430}
 .empty{text-align:center;color:var(--ink2);padding:60px 10px}
 .keys{color:var(--ink2);font-size:12px;margin-top:12px}
 kbd{background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:0 5px;font-size:11px}
@@ -87,6 +94,7 @@ details summary{cursor:pointer;font-size:14px}
 </style>
 </head>
 <body>
+<div id="swipeTag"></div>
 <div class="wrap">
   <h1>Flashcard từ vựng</h1>
   <p class="sub">Chọn danh sách từ, bấm vào thẻ để lật. Từ chưa thuộc thì gắn ★, từ đã nhớ thì bấm “Đã thuộc”. Kết quả được lưu vào database trong trình duyệt.</p>
@@ -180,6 +188,7 @@ details summary{cursor:pointer;font-size:14px}
 
   <div class="scene zk" id="scene"></div>
 
+  <div class="swipehint zk">Vuốt <b>lên ↑</b> = đã thuộc · Vuốt <b>xuống ↓</b> = chưa thuộc · Chạm để lật thẻ</div>
   <div class="marks zk">
     <button id="btnStar" class="btn-star" aria-pressed="false">☆ Chưa thuộc</button>
     <button id="btnKnown" class="btn-known" aria-pressed="false">✓ Đã thuộc</button>
@@ -663,6 +672,44 @@ function setZoom(on){
 }
 $('btnZoom').onclick = ()=>setZoom(!document.body.classList.contains('zoom'));
 document.addEventListener('keydown', e=>{ if(e.key==='Escape' && document.body.classList.contains('zoom')) setZoom(false); });
+
+/* ===== Vuốt khi phóng to: lên = đã thuộc, xuống = chưa thuộc ===== */
+(function(){
+  const sc = $('scene'), tag = $('swipeTag'), TH = 70;
+  let sx=0, sy=0, dy=0, dx=0, on=false, moved=false;
+  const inZoom = ()=>document.body.classList.contains('zoom');
+  function reset(){ sc.classList.remove('drag'); sc.classList.add('snap'); sc.style.transform=''; tag.style.opacity=0; setTimeout(()=>sc.classList.remove('snap'),250); }
+  sc.addEventListener('pointerdown', e=>{
+    if(!inZoom() || e.button>0) return;
+    on=true; moved=false; sx=e.clientX; sy=e.clientY; dx=dy=0;
+  });
+  sc.addEventListener('pointermove', e=>{
+    if(!on) return;
+    dx=e.clientX-sx; dy=e.clientY-sy;
+    if(!moved && (Math.abs(dy)>12 || Math.abs(dx)>12)) moved=true;
+    if(!moved) return;
+    if(Math.abs(dy) > Math.abs(dx)){
+      sc.classList.add('drag'); sc.style.transform=`translateY(${dy*0.6}px)`;
+      const ok = Math.abs(dy)>TH;
+      tag.className = dy<0?'k':'s'; tag.textContent = dy<0?'✓ Đã thuộc':'★ Chưa thuộc';
+      tag.style.opacity = ok?1:Math.min(.6,Math.abs(dy)/TH*.6);
+    }
+  });
+  function end(e){
+    if(!on) return; on=false;
+    const vertical = moved && Math.abs(dy)>TH && Math.abs(dy)>Math.abs(dx)*1.5;
+    if(moved) sc.dataset.swiped='1';           // chặn lần "click" ngay sau khi vuốt (không lật thẻ)
+    setTimeout(()=>{ delete sc.dataset.swiped; }, 50);
+    reset();
+    if(!vertical || !order.length) return;
+    const st = dy<0 ? 'known' : 'star';
+    if(stateOf(cur.cards[order[pos]].w)===st) go(1); else mark(st);   // đã đúng trạng thái: chỉ sang thẻ sau, không bỏ đánh dấu
+  }
+  sc.addEventListener('touchmove', e=>{ if(inZoom()) e.preventDefault(); }, {passive:false});
+  sc.addEventListener('pointerup', end);
+  sc.addEventListener('pointercancel', ()=>{ on=false; reset(); });
+  sc.addEventListener('click', e=>{ if(sc.dataset.swiped){ e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+})();
 
 /* ================= Đồng bộ với Neon qua máy chủ (/api/sync) ================= */
 let DEV = 'dev', API = false, pw = '', syncTimer = null, syncing = false, syncAgain = false;

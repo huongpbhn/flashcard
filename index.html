@@ -15,7 +15,7 @@ h1{font-size:20px;margin:6px 0 2px}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:14px}
 .row{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end}
 label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--ink2)}
-select,input[type=text],input[type=password],button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:9px;padding:7px 10px;min-height:38px}
+select,input[type=text],input[type=password],input[type=number],button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:9px;padding:7px 10px;min-height:38px}
 select{max-width:100%}
 button{cursor:pointer}
 button:hover{border-color:var(--brand)}
@@ -75,8 +75,11 @@ body.zoom .marks button{min-height:64px}
 body.zoom .swipehint{display:block}
 body.zoom .scene,body.zoom .scene *{touch-action:none}
 body.zoom .scene{user-select:none;-webkit-user-select:none}
-.scene.drag{transition:none}.scene.snap{transition:transform .22s ease}
+.scene.drag{transition:none}
+@keyframes cardIn{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:none}}
+.scene.enter{animation:cardIn .24s ease-out}.scene.snap{transition:transform .22s ease,opacity .22s ease}
 #swipeTag{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);padding:10px 22px;border-radius:999px;font-size:22px;font-weight:700;color:#fff;opacity:0;pointer-events:none;transition:opacity .1s;z-index:50}
+#swipeTag.n{background:var(--brand)}
 #swipeTag.k{background:var(--ok)}#swipeTag.s{background:var(--star);color:#1f2430}
 .empty{text-align:center;color:var(--ink2);padding:60px 10px}
 .keys{color:var(--ink2);font-size:12px;margin-top:12px}
@@ -188,7 +191,7 @@ details summary{cursor:pointer;font-size:14px}
 
   <div class="scene zk" id="scene"></div>
 
-  <div class="swipehint zk">Vuốt <b>lên ↑</b> = đã thuộc · Vuốt <b>xuống ↓</b> = chưa thuộc · Chạm để lật thẻ</div>
+  <div class="swipehint zk">Vuốt <b>↑</b> đã thuộc · <b>↓</b> chưa thuộc · <b>←</b> thẻ sau · <b>→</b> thẻ trước · Chạm để lật</div>
   <div class="marks zk">
     <button id="btnStar" class="btn-star" aria-pressed="false">☆ Chưa thuộc</button>
     <button id="btnKnown" class="btn-known" aria-pressed="false">✓ Đã thuộc</button>
@@ -200,6 +203,7 @@ details summary{cursor:pointer;font-size:14px}
 
   <div class="mini">
     <label><input type="checkbox" id="optAuto" checked> Tự chuyển thẻ sau khi đánh dấu</label>
+    <label class="revrow"><input type="checkbox" id="optRev" checked> Ôn lại từ cũ: cứ <input type="number" id="revN" min="2" max="50" value="5" style="width:60px;min-height:30px;padding:2px 6px"> từ mới thì chèn <select id="revK" style="min-height:30px;padding:2px 6px"><option value="1">1</option><option value="2" selected>2</option></select> từ cũ</label>
     <button id="shuffle">🔀 Xáo trộn</button>
     <button id="reset">↺ Về thẻ đầu</button>
   </div>
@@ -315,6 +319,8 @@ let lists = [];            // danh sách đã nhập (trong database)
 let cur = BUILTIN;         // danh sách đang học
 let prog = new Map();      // từ -> {state:'star'|'known'|'', reviews, lastAt}
 let days = [];             // kết quả theo ngày
+let ordRev = [];          // song song với order: true = thẻ ôn lại được chèn thêm
+let newSince = 0, revDone = new Set();   // đếm từ mới từ lần ôn gần nhất; các từ cũ đã được chèn
 let order = [];            // chỉ số thẻ theo thứ tự đang học
 let pos = 0, flipped = false, shuffled = false;
 let pending = null;        // dữ liệu CSV đang xem trước
@@ -427,6 +433,7 @@ function matches(i){
 function rebuild(keepWord){
   order = [];
   for(let i=0;i<cur.cards.length;i++) if(matches(i)) order.push(i);
+  ordRev = order.map(()=>false);
   if(shuffled) for(let i=order.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [order[i],order[j]]=[order[j],order[i]]; }
   pos = 0;
   if(keepWord){ const k = order.findIndex(i=>cur.cards[i].w===keepWord); if(k>=0) pos=k; }
@@ -440,8 +447,8 @@ function counts(){
   return {k,s,n:cur.cards.length-k-s};
 }
 function render(){
-  const total = order.length, t = cur.cards.length, ct = counts();
-  $('stats').innerHTML = `<span>Đang hiển thị: <b>${total}</b> thẻ</span><span class="ok">Đã thuộc: <b>${ct.k}</b></span><span>Chưa thuộc ★: <b>${ct.s}</b></span><span>Chưa học: <b>${ct.n}</b> / ${t}</span>`;
+  const extra = ordRev.filter(Boolean).length, total = order.length, t = cur.cards.length, ct = counts();
+  $('stats').innerHTML = `<span>Đang hiển thị: <b>${total-extra}</b> thẻ${extra?` (+${extra} ôn lại)`:''}</span><span class="ok">Đã thuộc: <b>${ct.k}</b></span><span>Chưa thuộc ★: <b>${ct.s}</b></span><span>Chưa học: <b>${ct.n}</b> / ${t}</span>`;
   $('barK').style.width = t? (ct.k/t*100)+'%':'0';
   $('barS').style.width = t? (ct.s/t*100)+'%':'0';
   $('prog').style.width = total ? ((pos+1)/total*100)+'%' : '0';
@@ -467,7 +474,7 @@ function render(){
       ${c.en?`<div class="en">${esc(c.en)}</div>`:''}
       ${c.ex?`<div class="ex">${esc(c.ex)}</div>`:''}
       <button class="spk" data-act="speak" aria-label="Đọc to">🔊 Nghe</button>`;
-  const head = `<span class="src">${pos+1} / ${total}${c.s?' · '+esc(c.s):''}</span>${badge}`;
+  const head = `<span class="src">${pos+1} / ${total}${c.s?' · '+esc(c.s):''}${ordRev[pos]?' · <b style="color:var(--brand)">↻ ôn lại</b>':''}</span>${badge}`;
   scene.innerHTML = `<div class="card${flipped?' flip':''}" id="card" tabindex="0" role="button" aria-label="Thẻ từ vựng, bấm để lật">
       <div class="face front">${head}${front}</div><div class="face back">${head}${back}</div></div>`;
   setBtn(st, 1);
@@ -501,13 +508,14 @@ function mark(state){
   if(!order.length) return;
   const c = cur.cards[order[pos]];
   const old = stateOf(c.w);
-  const now = old===state ? '' : state;       // bấm lại để bỏ đánh dấu
+  const isRev = !!ordRev[pos];                 // thẻ ôn lại: chấm trùng trạng thái cũ = xác nhận, không bỏ đánh dấu
+  const now = (old===state && !isRev) ? '' : state;       // bấm lại để bỏ đánh dấu
   const rec = prog.get(c.w) || {key:cur.id+'::'+c.w, listId:cur.id, w:c.w, state:'', reviews:0, lastAt:0};
   rec.state = now; rec.lastAt = Date.now();
   if(now) rec.reviews = (rec.reviews||0)+1;
   prog.set(c.w, rec);
   const ops = [['progress', {...rec}]];
-  if(now){
+  if(now && !(isRev && old===now)){
     const id = today()+'::'+cur.id+'::'+DEV;
     let d = days.find(x=>x.id===id);
     if(!d){ d = {id, date:today(), listId:cur.id, dev:DEV, known:0, star:0}; days.push(d); }
@@ -517,13 +525,35 @@ function mark(state){
     renderHistory();
   }
   persist(()=>dbPutMulti(ops)); scheduleSync();
+  if(old==='' && now) maybeInsertReviews();
   if(!matches(order[pos])){                 // thẻ không còn khớp bộ lọc (ví dụ bỏ sao khi đang lọc ★): bỏ khỏi hàng đợi
-    order.splice(pos,1); if(pos>=order.length) pos=0; flipped=false;
+    order.splice(pos,1); ordRev.splice(pos,1); if(pos>=order.length) pos=0; flipped=false;
   }else if(now && $('optAuto').checked && order.length>1){
     pos = (pos+1)%order.length; flipped=false;
   }
   render();
 }
+/* ===== Ôn lại từ cũ: sau mỗi N từ mới thì chèn K từ cũ ===== */
+const REV = {on:true, n:5, k:2};
+function maybeInsertReviews(){
+  if(!REV.on) return;
+  if(++newSince < REV.n) return;
+  newSince = 0;
+  const curW = cur.cards[order[pos]].w;
+  const pool = [];
+  cur.cards.forEach((c,i)=>{ const r=prog.get(c.w); if(r && r.state && c.w!==curW) pool.push({i, star:r.state==='star'?0:1, at:r.lastAt||0, w:c.w}); });
+  let cand = pool.filter(x=>!revDone.has(x.w));
+  if(cand.length<REV.k){ revDone.clear(); cand = pool; }          // đã ôn hết vòng thì bắt đầu vòng mới
+  cand.sort((a,b)=>a.star-b.star || a.at-b.at);                   // từ chưa thuộc ★ trước, rồi từ lâu chưa chạm tới
+  const pick = cand.slice(0, REV.k);
+  pick.forEach((x,j)=>{ order.splice(pos+1+j,0,x.i); ordRev.splice(pos+1+j,0,true); revDone.add(x.w); });
+}
+function readRev(){
+  const n = Math.max(2, Math.min(50, parseInt($('revN').value)||5));
+  REV.on = $('optRev').checked; REV.n = n; REV.k = +$('revK').value; $('revN').value = n;
+}
+['optRev','revN','revK'].forEach(id=>$(id).addEventListener('change', async ()=>{ readRev(); newSince=0; await dbPut('meta',{k:'rev',v:{...REV}}); }));
+
 function go(d){
   if(!order.length) return;
   pos = (pos+d+order.length)%order.length; flipped=false; render();
@@ -540,7 +570,7 @@ function renderListSelect(){
   $('fList').value = cur.id;
 }
 async function selectList(id, remember=true){
-  cur = getList(id);
+  cur = getList(id); revDone.clear(); newSince = 0;
   await loadProgress();
   renderListSelect(); fillOptions();
   if(remember) await dbPut('meta',{k:'last', listId:cur.id});
@@ -673,14 +703,41 @@ function setZoom(on){
 $('btnZoom').onclick = ()=>setZoom(!document.body.classList.contains('zoom'));
 document.addEventListener('keydown', e=>{ if(e.key==='Escape' && document.body.classList.contains('zoom')) setZoom(false); });
 
-/* ===== Vuốt khi phóng to: lên = đã thuộc, xuống = chưa thuộc ===== */
+/* ===== Vuốt khi phóng to: lên = đã thuộc, xuống = chưa thuộc, trái = thẻ sau, phải = thẻ trước ===== */
 (function(){
   const sc = $('scene'), tag = $('swipeTag'), TH = 70;
-  let sx=0, sy=0, dy=0, dx=0, on=false, moved=false;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let sx=0, sy=0, dy=0, dx=0, on=false, moved=false, busy=false;
   const inZoom = ()=>document.body.classList.contains('zoom');
-  function reset(){ sc.classList.remove('drag'); sc.classList.add('snap'); sc.style.transform=''; tag.style.opacity=0; setTimeout(()=>sc.classList.remove('snap'),250); }
+  const TAGS = {up:['k','✓ Đã thuộc'], down:['s','★ Chưa thuộc'], left:['n','Thẻ sau →'], right:['n','← Thẻ trước']};
+  function showTag(dir, strength){ tag.className=TAGS[dir][0]; tag.textContent=TAGS[dir][1]; tag.style.opacity=strength; }
+  function reset(){ sc.classList.remove('drag'); sc.classList.add('snap'); sc.style.transform=''; sc.style.opacity=''; tag.style.opacity=0; setTimeout(()=>sc.classList.remove('snap'),250); }
+  function dirOf(){
+    if(Math.abs(dy)>=Math.abs(dx)) return dy<0?'up':'down';
+    return dx<0?'left':'right';
+  }
+  function act(dir){
+    if(!order.length) return;
+    if(dir==='left') return go(1);
+    if(dir==='right') return go(-1);
+    const st = dir==='up' ? 'known' : 'star';
+    if(stateOf(cur.cards[order[pos]].w)===st && !ordRev[pos]) go(1); else mark(st);   // thẻ thường đã đúng trạng thái: chỉ sang thẻ sau, không bỏ đánh dấu
+  }
+  function flyOut(dir){
+    const W=innerWidth*1.2, H=innerHeight*1.1, T = {up:`translate(0,${-H}px)`, down:`translate(0,${H}px)`, left:`translate(${-W}px,0) rotate(-12deg)`, right:`translate(${W}px,0) rotate(12deg)`}[dir];
+    busy = true; tag.style.opacity = 0;
+    const finish = ()=>{
+      sc.classList.remove('drag','snap'); sc.style.transform=''; sc.style.opacity='';
+      act(dir);
+      if(!calm){ sc.classList.remove('enter'); void sc.offsetWidth; sc.classList.add('enter'); setTimeout(()=>sc.classList.remove('enter'),260); }
+      busy = false;
+    };
+    if(calm){ finish(); return; }
+    sc.classList.remove('drag'); sc.classList.add('snap'); sc.style.transform = T; sc.style.opacity = '0';
+    setTimeout(finish, 230);
+  }
   sc.addEventListener('pointerdown', e=>{
-    if(!inZoom() || e.button>0) return;
+    if(!inZoom() || busy || e.button>0) return;
     on=true; moved=false; sx=e.clientX; sy=e.clientY; dx=dy=0;
   });
   sc.addEventListener('pointermove', e=>{
@@ -688,22 +745,20 @@ document.addEventListener('keydown', e=>{ if(e.key==='Escape' && document.body.c
     dx=e.clientX-sx; dy=e.clientY-sy;
     if(!moved && (Math.abs(dy)>12 || Math.abs(dx)>12)) moved=true;
     if(!moved) return;
-    if(Math.abs(dy) > Math.abs(dx)){
-      sc.classList.add('drag'); sc.style.transform=`translateY(${dy*0.6}px)`;
-      const ok = Math.abs(dy)>TH;
-      tag.className = dy<0?'k':'s'; tag.textContent = dy<0?'✓ Đã thuộc':'★ Chưa thuộc';
-      tag.style.opacity = ok?1:Math.min(.6,Math.abs(dy)/TH*.6);
-    }
+    const d = dirOf(), horiz = d==='left'||d==='right';
+    sc.classList.add('drag');
+    sc.style.transform = horiz ? `translateX(${dx*0.9}px) rotate(${dx/25}deg)` : `translateY(${dy*0.6}px)`;
+    const dist = horiz ? Math.abs(dx) : Math.abs(dy);
+    showTag(d, dist>TH ? 1 : Math.min(.6, dist/TH*.6));
   });
-  function end(e){
+  function end(){
     if(!on) return; on=false;
-    const vertical = moved && Math.abs(dy)>TH && Math.abs(dy)>Math.abs(dx)*1.5;
+    const d = dirOf(), dist = d==='left'||d==='right' ? Math.abs(dx) : Math.abs(dy);
+    const major = Math.max(Math.abs(dx),Math.abs(dy)), minor = Math.min(Math.abs(dx),Math.abs(dy));
+    const commit = moved && dist>TH && major>minor*1.5;
     if(moved) sc.dataset.swiped='1';           // chặn lần "click" ngay sau khi vuốt (không lật thẻ)
     setTimeout(()=>{ delete sc.dataset.swiped; }, 50);
-    reset();
-    if(!vertical || !order.length) return;
-    const st = dy<0 ? 'known' : 'star';
-    if(stateOf(cur.cards[order[pos]].w)===st) go(1); else mark(st);   // đã đúng trạng thái: chỉ sang thẻ sau, không bỏ đánh dấu
+    if(commit && order.length) flyOut(d); else reset();
   }
   sc.addEventListener('touchmove', e=>{ if(inZoom()) e.preventDefault(); }, {passive:false});
   sc.addEventListener('pointerup', end);
@@ -858,6 +913,8 @@ async function migrateOldStars(){
   for(const d of days) if(!d.u){ d.u = Date.now(); if(!d.dev) d.dev='old'; await dbPut('days', d); }
   if(meta.front) $('fFront').value = meta.front.v;
   if(meta.auto) $('optAuto').checked = !!meta.auto.v;
+  if(meta.rev){ $('optRev').checked=!!meta.rev.v.on; $('revN').value=meta.rev.v.n; $('revK').value=meta.rev.v.k; }
+  readRev();
   const last = meta.last && allLists().some(l=>l.id===meta.last.listId) ? meta.last.listId : BUILTIN_ID;
   await selectList(last, false);
   await initSync();

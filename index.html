@@ -191,7 +191,7 @@ details summary{cursor:pointer;font-size:14px}
 
   <div class="scene zk" id="scene"></div>
 
-  <div class="swipehint zk">Vuốt <b>↑</b> đã thuộc · <b>↓</b> chưa thuộc · <b>←</b> thẻ sau · <b>→</b> thẻ trước · Chạm để lật</div>
+  <div class="swipehint zk">Vuốt <b>←</b> thẻ sau · <b>→</b> thẻ trước · Chạm để lật thẻ</div>
   <div class="marks zk">
     <button id="btnStar" class="btn-star" aria-pressed="false">☆ Chưa thuộc</button>
     <button id="btnKnown" class="btn-known" aria-pressed="false">✓ Đã thuộc</button>
@@ -208,7 +208,7 @@ details summary{cursor:pointer;font-size:14px}
     <button id="reset">↺ Về thẻ đầu</button>
   </div>
 
-  <p class="keys"><kbd>Space</kbd> lật thẻ · <kbd>←</kbd> <kbd>→</kbd> chuyển thẻ · <kbd>S</kbd> chưa thuộc ★ · <kbd>K</kbd> đã thuộc ✓ · <kbd>P</kbd> đọc to</p>
+  <p class="keys"><kbd>Space</kbd> lật thẻ · <kbd>←</kbd> chưa thuộc ★ · <kbd>→</kbd> đã thuộc ✓ · <kbd>B</kbd> thẻ trước · <kbd>N</kbd> thẻ sau · <kbd>S</kbd>/<kbd>K</kbd> cũng chấm như ←/→ · <kbd>P</kbd> đọc to</p>
 
   <details class="panel" id="histDetails" style="margin-top:16px">
     <summary>Kết quả học theo ngày</summary>
@@ -685,8 +685,10 @@ $('starDetails').addEventListener('toggle', renderStarTable);
 document.addEventListener('keydown', e=>{
   const t = e.target.tagName;
   if(t==='INPUT' || t==='SELECT' || t==='TEXTAREA') return;
-  if(e.key==='ArrowRight') go(1);
-  else if(e.key==='ArrowLeft') go(-1);
+  if(e.key==='ArrowRight') mark('known');
+  else if(e.key==='ArrowLeft') mark('star');
+  else if(e.key==='n'||e.key==='N') go(1);
+  else if(e.key==='b'||e.key==='B') go(-1);
   else if(e.key===' '){ e.preventDefault(); if($('card')){ flipped=!flipped; $('card').classList.toggle('flip',flipped); } }
   else if(e.key==='s'||e.key==='S') mark('star');
   else if(e.key==='k'||e.key==='K') mark('known');
@@ -703,28 +705,19 @@ function setZoom(on){
 $('btnZoom').onclick = ()=>setZoom(!document.body.classList.contains('zoom'));
 document.addEventListener('keydown', e=>{ if(e.key==='Escape' && document.body.classList.contains('zoom')) setZoom(false); });
 
-/* ===== Vuốt khi phóng to: lên = đã thuộc, xuống = chưa thuộc, trái = thẻ sau, phải = thẻ trước ===== */
+/* ===== Vuốt ngang khi phóng to: trái = thẻ sau, phải = thẻ trước (chấm đã thuộc/chưa thuộc dùng nút hoặc phím ←/→) ===== */
 (function(){
   const sc = $('scene'), tag = $('swipeTag'), TH = 70;
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let sx=0, sy=0, dy=0, dx=0, on=false, moved=false, busy=false;
   const inZoom = ()=>document.body.classList.contains('zoom');
-  const TAGS = {up:['k','✓ Đã thuộc'], down:['s','★ Chưa thuộc'], left:['n','Thẻ sau →'], right:['n','← Thẻ trước']};
+  const TAGS = {left:['n','Thẻ sau →'], right:['n','← Thẻ trước']};
   function showTag(dir, strength){ tag.className=TAGS[dir][0]; tag.textContent=TAGS[dir][1]; tag.style.opacity=strength; }
   function reset(){ sc.classList.remove('drag'); sc.classList.add('snap'); sc.style.transform=''; sc.style.opacity=''; tag.style.opacity=0; setTimeout(()=>sc.classList.remove('snap'),250); }
-  function dirOf(){
-    if(Math.abs(dy)>=Math.abs(dx)) return dy<0?'up':'down';
-    return dx<0?'left':'right';
-  }
-  function act(dir){
-    if(!order.length) return;
-    if(dir==='left') return go(1);
-    if(dir==='right') return go(-1);
-    const st = dir==='up' ? 'known' : 'star';
-    if(stateOf(cur.cards[order[pos]].w)===st && !ordRev[pos]) go(1); else mark(st);   // thẻ thường đã đúng trạng thái: chỉ sang thẻ sau, không bỏ đánh dấu
-  }
+  const dirOf = ()=> dx<0 ? 'left' : 'right';
+  function act(dir){ if(order.length) go(dir==='left' ? 1 : -1); }
   function flyOut(dir){
-    const W=innerWidth*1.2, H=innerHeight*1.1, T = {up:`translate(0,${-H}px)`, down:`translate(0,${H}px)`, left:`translate(${-W}px,0) rotate(-12deg)`, right:`translate(${W}px,0) rotate(12deg)`}[dir];
+    const W=innerWidth*1.2, T = {left:`translate(${-W}px,0) rotate(-12deg)`, right:`translate(${W}px,0) rotate(12deg)`}[dir];
     busy = true; tag.style.opacity = 0;
     const finish = ()=>{
       sc.classList.remove('drag','snap'); sc.style.transform=''; sc.style.opacity='';
@@ -745,17 +738,16 @@ document.addEventListener('keydown', e=>{ if(e.key==='Escape' && document.body.c
     dx=e.clientX-sx; dy=e.clientY-sy;
     if(!moved && (Math.abs(dy)>12 || Math.abs(dx)>12)) moved=true;
     if(!moved) return;
-    const d = dirOf(), horiz = d==='left'||d==='right';
+    if(Math.abs(dy) > Math.abs(dx)){ sc.style.transform=''; tag.style.opacity=0; return; }   // vuốt dọc: bỏ qua
+    const d = dirOf();
     sc.classList.add('drag');
-    sc.style.transform = horiz ? `translateX(${dx*0.9}px) rotate(${dx/25}deg)` : `translateY(${dy*0.6}px)`;
-    const dist = horiz ? Math.abs(dx) : Math.abs(dy);
-    showTag(d, dist>TH ? 1 : Math.min(.6, dist/TH*.6));
+    sc.style.transform = `translateX(${dx*0.9}px) rotate(${dx/25}deg)`;
+    showTag(d, Math.abs(dx)>TH ? 1 : Math.min(.6, Math.abs(dx)/TH*.6));
   });
   function end(){
     if(!on) return; on=false;
-    const d = dirOf(), dist = d==='left'||d==='right' ? Math.abs(dx) : Math.abs(dy);
-    const major = Math.max(Math.abs(dx),Math.abs(dy)), minor = Math.min(Math.abs(dx),Math.abs(dy));
-    const commit = moved && dist>TH && major>minor*1.5;
+    const d = dirOf();
+    const commit = moved && Math.abs(dx)>TH && Math.abs(dx)>Math.abs(dy)*1.5;
     if(moved) sc.dataset.swiped='1';           // chặn lần "click" ngay sau khi vuốt (không lật thẻ)
     setTimeout(()=>{ delete sc.dataset.swiped; }, 50);
     if(commit && order.length) flyOut(d); else reset();

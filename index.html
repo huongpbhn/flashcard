@@ -203,8 +203,9 @@ details summary{cursor:pointer;font-size:14px}
 
   <div class="mini">
     <label><input type="checkbox" id="optAuto" checked> Tự chuyển thẻ sau khi đánh dấu</label>
-    <label class="revrow"><input type="checkbox" id="optRev" checked> Ôn lại từ cũ: cứ <input type="number" id="revN" min="2" max="50" value="5" style="width:60px;min-height:30px;padding:2px 6px"> từ mới thì chèn <select id="revK" style="min-height:30px;padding:2px 6px"><option value="1">1</option><option value="2" selected>2</option></select> từ cũ</label>
-    <button id="shuffle">🔀 Xáo trộn</button>
+    <label class="revrow"><input type="checkbox" id="optStarFlip" checked> Bấm "Chưa thuộc" thì lật thẻ xem đáp án, sau <input type="number" id="starSec" min="0.5" max="10" step="0.5" value="2" style="width:64px;min-height:30px;padding:2px 6px"> giây tự sang thẻ tiếp</label>
+    <label class="revrow"><input type="checkbox" id="optRev" checked> Ôn lại từ chưa thuộc: cứ <input type="number" id="revN" min="2" max="50" value="5" style="width:60px;min-height:30px;padding:2px 6px"> từ mới thì chèn <select id="revK" style="min-height:30px;padding:2px 6px"><option value="1">1</option><option value="2" selected>2</option></select> từ chưa thuộc ★</label>
+    <button id="shuffle">🔀 Đang xáo (bấm để tắt)</button>
     <button id="reset">↺ Về thẻ đầu</button>
   </div>
 
@@ -320,9 +321,9 @@ let cur = BUILTIN;         // danh sách đang học
 let prog = new Map();      // từ -> {state:'star'|'known'|'', reviews, lastAt}
 let days = [];             // kết quả theo ngày
 let ordRev = [];          // song song với order: true = thẻ ôn lại được chèn thêm
-let newSince = 0, revDone = new Set();   // đếm từ mới từ lần ôn gần nhất; các từ cũ đã được chèn
+let newSince = 0, revDone = new Set();   // đếm từ mới từ lần ôn gần nhất; các từ chưa thuộc đã được chèn
 let order = [];            // chỉ số thẻ theo thứ tự đang học
-let pos = 0, flipped = false, shuffled = false;
+let pos = 0, flipped = false, shuffled = true;
 let pending = null;        // dữ liệu CSV đang xem trước
 
 const allLists = () => [BUILTIN, ...lists];
@@ -431,6 +432,7 @@ function matches(i){
   return true;
 }
 function rebuild(keepWord){
+  clearTimeout(sfTimer);
   order = [];
   for(let i=0;i<cur.cards.length;i++) if(matches(i)) order.push(i);
   ordRev = order.map(()=>false);
@@ -505,6 +507,7 @@ function renderHistory(){
 // IndexedDB tự xếp thứ tự các giao dịch ghi theo thời điểm tạo, nên gọi ngay để không mất dữ liệu khi đóng tab
 const persist = fn => { try{ return Promise.resolve(fn()).catch(()=>{}); }catch(e){ return Promise.resolve(); } };
 function mark(state){
+  clearTimeout(sfTimer);
   if(!order.length) return;
   const c = cur.cards[order[pos]];
   const old = stateOf(c.w);
@@ -528,11 +531,25 @@ function mark(state){
   if(old==='' && now) maybeInsertReviews();
   if(!matches(order[pos])){                 // thẻ không còn khớp bộ lọc (ví dụ bỏ sao khi đang lọc ★): bỏ khỏi hàng đợi
     order.splice(pos,1); ordRev.splice(pos,1); if(pos>=order.length) pos=0; flipped=false;
+  }else if(now==='star' && SF.on && $('optAuto').checked && order.length>1){
+    clearTimeout(sfTimer); flipped=false; render();       // vẫn ở thẻ hiện tại, lật mặt sau rồi chờ
+    const w = cur.cards[order[pos]].w, at = pos;
+    requestAnimationFrame(()=>setTimeout(()=>{ if($('card') && pos===at){ flipped=true; $('card').classList.add('flip'); } }, 20));
+    sfTimer = setTimeout(()=>{ if(pos===at && order.length && cur.cards[order[pos]].w===w) go(1); }, SF.sec*1000);
+    return;
   }else if(now && $('optAuto').checked && order.length>1){
     pos = (pos+1)%order.length; flipped=false;
   }
   render();
 }
+/* ===== Chưa thuộc: tự lật thẻ rồi sang thẻ tiếp sau vài giây ===== */
+const SF = {on:true, sec:2};
+let sfTimer = 0;
+function readStarFlip(){
+  let s = parseFloat($('starSec').value); if(!(s>=0.5)) s = 2; s = Math.min(10, s);
+  SF.on = $('optStarFlip').checked; SF.sec = s; $('starSec').value = s;
+}
+['optStarFlip','starSec'].forEach(id=>$(id).addEventListener('change', async ()=>{ readStarFlip(); await dbPut('meta',{k:'starflip',v:{...SF}}); }));
 /* ===== Ôn lại từ cũ: sau mỗi N từ mới thì chèn K từ cũ ===== */
 const REV = {on:true, n:5, k:2};
 function maybeInsertReviews(){
@@ -541,10 +558,11 @@ function maybeInsertReviews(){
   newSince = 0;
   const curW = cur.cards[order[pos]].w;
   const pool = [];
-  cur.cards.forEach((c,i)=>{ const r=prog.get(c.w); if(r && r.state && c.w!==curW) pool.push({i, star:r.state==='star'?0:1, at:r.lastAt||0, w:c.w}); });
+  cur.cards.forEach((c,i)=>{ const r=prog.get(c.w); if(r && r.state==='star' && c.w!==curW) pool.push({i, at:r.lastAt||0, w:c.w}); });   // chỉ ôn từ chưa thuộc ★
+  if(!pool.length) return;
   let cand = pool.filter(x=>!revDone.has(x.w));
   if(cand.length<REV.k){ revDone.clear(); cand = pool; }          // đã ôn hết vòng thì bắt đầu vòng mới
-  cand.sort((a,b)=>a.star-b.star || a.at-b.at);                   // từ chưa thuộc ★ trước, rồi từ lâu chưa chạm tới
+  cand.sort((a,b)=>a.at-b.at);                                    // từ lâu chưa chạm tới trước
   const pick = cand.slice(0, REV.k);
   pick.forEach((x,j)=>{ order.splice(pos+1+j,0,x.i); ordRev.splice(pos+1+j,0,true); revDone.add(x.w); });
 }
@@ -555,6 +573,7 @@ function readRev(){
 ['optRev','revN','revK'].forEach(id=>$(id).addEventListener('change', async ()=>{ readRev(); newSince=0; await dbPut('meta',{k:'rev',v:{...REV}}); }));
 
 function go(d){
+  clearTimeout(sfTimer);
   if(!order.length) return;
   pos = (pos+d+order.length)%order.length; flipped=false; render();
 }
@@ -679,7 +698,7 @@ $('fList').addEventListener('change', e=>selectList(e.target.value));
 $('fFront').addEventListener('change', async ()=>{ flipped=false; render(); await dbPut('meta',{k:'front',v:$('fFront').value}); });
 $('optAuto').addEventListener('change', async ()=>{ await dbPut('meta',{k:'auto',v:$('optAuto').checked}); });
 $('fQ').addEventListener('input',()=>rebuild());
-$('shuffle').onclick = ()=>{ shuffled=!shuffled; $('shuffle').textContent = shuffled?'🔀 Đang xáo (bấm để tắt)':'🔀 Xáo trộn'; rebuild(); };
+$('shuffle').onclick = async ()=>{ shuffled=!shuffled; $('shuffle').textContent = shuffled?'🔀 Đang xáo (bấm để tắt)':'🔀 Xáo trộn'; await dbPut('meta',{k:'shuffle',v:shuffled}); rebuild(); };
 $('reset').onclick = ()=>{ pos=0; flipped=false; render(); };
 $('starDetails').addEventListener('toggle', renderStarTable);
 document.addEventListener('keydown', e=>{
@@ -905,6 +924,9 @@ async function migrateOldStars(){
   for(const d of days) if(!d.u){ d.u = Date.now(); if(!d.dev) d.dev='old'; await dbPut('days', d); }
   if(meta.front) $('fFront').value = meta.front.v;
   if(meta.auto) $('optAuto').checked = !!meta.auto.v;
+  if(meta.shuffle){ shuffled = !!meta.shuffle.v; $('shuffle').textContent = shuffled?'🔀 Đang xáo (bấm để tắt)':'🔀 Xáo trộn'; }
+  if(meta.starflip){ $('optStarFlip').checked=!!meta.starflip.v.on; $('starSec').value=meta.starflip.v.sec; }
+  readStarFlip();
   if(meta.rev){ $('optRev').checked=!!meta.rev.v.on; $('revN').value=meta.rev.v.n; $('revK').value=meta.rev.v.k; }
   readRev();
   const last = meta.last && allLists().some(l=>l.id===meta.last.listId) ? meta.last.listId : BUILTIN_ID;

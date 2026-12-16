@@ -586,9 +586,18 @@ function maybeInsertReviews(){
   if(!pool.length) return;
   let cand = pool.filter(x=>!revDone.has(x.w));
   if(cand.length<REV.k){ revDone.clear(); cand = pool; }          // đã ôn hết vòng thì bắt đầu vòng mới
-  cand.sort((a,b)=>a.at-b.at);                                    // từ lâu chưa chạm tới trước
-  const pick = cand.slice(0, REV.k);
-  pick.forEach((x,j)=>{ order.splice(pos+1+j,0,x.i); ordRev.splice(pos+1+j,0,true); revDone.add(x.w); });
+  if(shuffled){                                                   // đang xáo: chọn ngẫu nhiên và chèn rải rác vào vài thẻ kế tiếp
+    for(let i=cand.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [cand[i],cand[j]]=[cand[j],cand[i]]; }
+    const pick = cand.slice(0, REV.k);
+    pick.forEach(x=>{
+      const room = Math.max(0, Math.min(order.length-pos-1, REV.n));
+      const at = pos+1+Math.floor(Math.random()*(room+1));
+      order.splice(at,0,x.i); ordRev.splice(at,0,true); revDone.add(x.w);
+    });
+  }else{                                                          // không xáo: từ lâu chưa chạm tới trước, chèn ngay sau thẻ hiện tại
+    cand.sort((a,b)=>a.at-b.at);
+    cand.slice(0, REV.k).forEach((x,j)=>{ order.splice(pos+1+j,0,x.i); ordRev.splice(pos+1+j,0,true); revDone.add(x.w); });
+  }
 }
 function readRev(){
   const n = Math.max(2, Math.min(50, parseInt($('revN').value)||5));
